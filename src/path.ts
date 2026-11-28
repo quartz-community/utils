@@ -360,7 +360,15 @@ export function transformLink(src: FullSlug, target: string, opts: TransformOpti
   // `pathToRoot`) is relative to the page under every strategy: it cannot name a path from the
   // vault root. Reading it as one dropped only its first `.`, and with `pathToRoot` in front
   // the link climbed one folder too many, which leaves a site served under a base path.
-  if (opts.strategy === "relative" || targetSlug.startsWith("../")) {
+  // A target written with `./` (`[[./index]]`, `[[./sibling]]`) names a file in the page's own
+  // folder, as in Obsidian, so it is relative too. Only the target as written can tell: the
+  // slug gets a `./` in front either way. Without this, `./` was dropped and the rest resolved
+  // from the site root, so `[[./index]]` in `folder/note` linked to the home page (#2725).
+  if (
+    opts.strategy === "relative" ||
+    targetSlug.startsWith("../") ||
+    /^\.\.?\//.test(target.trimStart())
+  ) {
     return _resolveRelativeFolderNote(src, target) ?? (targetSlug as RelativeURL);
   } else {
     // When src is a folder page (e.g. "Compendium/Spells" backed by index.md),

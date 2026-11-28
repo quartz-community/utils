@@ -653,6 +653,49 @@ describe("transformLink", () => {
     });
   });
 
+  // jackyzha0/quartz#2725: `[[./index]]` in a subfolder note linked to the site's home page.
+  describe("./ targets resolve against the page's folder under every strategy", () => {
+    const slugs = [
+      "index",
+      "sibling",
+      "folder/index",
+      "folder/special",
+      "folder/sibling",
+      "folder/topic/index",
+    ] as FullSlug[];
+    const cur = "folder/special" as FullSlug;
+
+    for (const strategy of ["shortest", "absolute", "relative"] as const) {
+      const opts: TransformOptions = { strategy, allSlugs: slugs };
+
+      it(`${strategy}: the folder's own index, a sibling, a subfolder, anchors and .md`, () => {
+        expect(transformLink(cur, "./index", opts)).toBe("./");
+        expect(transformLink(cur, "./index#Heading", opts)).toBe("./#heading");
+        expect(transformLink(cur, "./sibling", opts)).toBe("./sibling");
+        expect(transformLink(cur, "./sibling.md", opts)).toBe("./sibling");
+        expect(transformLink(cur, "./topic/", opts)).toBe("./topic/");
+        expect(transformLink(cur, "./topic/index", opts)).toBe("./topic/");
+        expect(transformLink(cur, "./My%20Sibling.md", opts)).toBe("./my-sibling");
+      });
+
+      it(`${strategy}: a folder note named by its own file name, and media`, () => {
+        expect(transformLink(cur, "./Folder.md", opts)).toBe("./");
+        expect(transformLink("folder/topic/index" as FullSlug, "./Topic.md", opts)).toBe("./");
+        expect(transformLink(cur, "./img/a.png", opts)).toBe("./img/a.png");
+      });
+    }
+
+    it("leaves targets without ./ to the strategy", () => {
+      expect(transformLink(cur, "sibling", { strategy: "absolute", allSlugs: slugs })).toBe(
+        "../sibling",
+      );
+      expect(transformLink(cur, "index", { strategy: "shortest", allSlugs: slugs })).toBe("../");
+      expect(transformLink(cur, "folder/sibling", { strategy: "absolute", allSlugs: slugs })).toBe(
+        "../folder/sibling",
+      );
+    });
+  });
+
   describe("multi-segment partial path (shortest)", () => {
     const multiSegSlugs = [
       "compendium/species/elf/wood",
