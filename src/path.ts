@@ -376,6 +376,14 @@ export function transformLink(src: FullSlug, target: string, opts: TransformOpti
     const [targetCanonical, targetAnchor] = splitAnchor(canonicalSlug);
 
     if (opts.strategy === "shortest") {
+      // A Markdown link written as a file path (`current.md`, `./notes/a.md`) names a file next
+      // to the linking note, as Obsidian resolves it. Prefer that file when it exists, so a name
+      // shared by several folders (`index.md`, `current.md`) does not fall back to the vault root.
+      const pageRelative = _resolvePageRelativeFile(effectiveSrc, target, opts.allSlugs);
+      if (pageRelative !== undefined) {
+        return pageRelative;
+      }
+
       const isMultiSegment = targetCanonical.includes("/");
       const isFolderTarget = isFolderPath(targetSlug);
       let matchingFileNames = opts.allSlugs.filter((slug) => {
@@ -413,6 +421,43 @@ export function transformLink(src: FullSlug, target: string, opts: TransformOpti
 
     return (joinSegments(pathToRoot(effectiveSrc), canonicalSlug) + folderTail) as RelativeURL;
   }
+}
+
+/**
+ * Resolve a link written as a file path (`./a.md`, `a.md`, `sub/a.md`) against the folder of
+ * `src`, and return a link to it only when that page exists. Wikilink-style names without a
+ * `.md` extension or `./` prefix are left to the shortest-path search.
+ * @internal
+ */
+function _resolvePageRelativeFile(
+  src: FullSlug,
+  target: string,
+  allSlugs: FullSlug[],
+): RelativeURL | undefined {
+  const decoded = _safeDecodeURI(target);
+  const hashIdx = decoded.indexOf("#");
+  const fplike = hashIdx === -1 ? decoded : decoded.slice(0, hashIdx);
+  if (fplike === "" || fplike.startsWith("/")) return undefined;
+  if (!fplike.startsWith("./") && getFileExtension(fplike) !== ".md") return undefined;
+
+  const resolved = src.split("/").slice(0, -1);
+  for (const seg of fplike.split("/")) {
+    if (seg === "" || seg === ".") continue;
+    if (seg === "..") {
+      if (resolved.length === 0) return undefined;
+      resolved.pop();
+    } else {
+      resolved.push(seg);
+    }
+  }
+  if (resolved.length === 0) return undefined;
+
+  const slug = slugifyFilePath(resolved.join("/") as FilePath);
+  const match = [slug, joinSegments(slug, "index") as FullSlug].find((s) => allSlugs.includes(s));
+  if (match === undefined) return undefined;
+
+  const [, anchor] = splitAnchor(decoded);
+  return (resolveRelative(src, match) + anchor) as RelativeURL;
 }
 
 /**
