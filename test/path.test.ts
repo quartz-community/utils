@@ -653,6 +653,55 @@ describe("transformLink", () => {
     });
   });
 
+  describe("shortest: Markdown file links resolve next to the page first", () => {
+    // Several folders hold a current.md and an index.md; Obsidian resolves a Markdown link to
+    // the file beside the linking note, not to the vault root.
+    const vault = [
+      "index",
+      "projects/alpha/index",
+      "projects/alpha/current",
+      "projects/alpha/doc/index",
+      "projects/alpha/doc/plan",
+      "projects/beta/index",
+      "projects/beta/current",
+      "conventions",
+    ] as FullSlug[];
+    const opts: TransformOptions = { strategy: "shortest", allSlugs: vault };
+
+    it("resolves an ambiguous file name to the sibling file", () => {
+      const cur = "projects/alpha/index" as FullSlug;
+      expect(transformLink(cur, "current.md", opts)).toBe("../../projects/alpha/current");
+      expect(transformLink(cur, "./current.md", opts)).toBe("../../projects/alpha/current");
+    });
+
+    it("resolves sibling folders, index files and anchors", () => {
+      const cur = "projects/alpha/index" as FullSlug;
+      expect(transformLink(cur, "doc/index.md", opts)).toBe("../../projects/alpha/doc/");
+      expect(transformLink(cur, "doc/plan.md#Next%20Step", opts)).toBe(
+        "../../projects/alpha/doc/plan#next-step",
+      );
+    });
+
+    it("leaves ../ links to the relative branch", () => {
+      const cur = "projects/alpha/doc/plan" as FullSlug;
+      expect(transformLink(cur, "../current.md", opts)).toBe("../current");
+    });
+
+    it("keeps the previous behaviour when no sibling file exists", () => {
+      const cur = "projects/alpha/index" as FullSlug;
+      expect(transformLink(cur, "conventions.md", opts)).toBe("../../conventions");
+      expect(transformLink(cur, "projects/beta/current.md", opts)).toBe(
+        "../../projects/beta/current",
+      );
+    });
+
+    it("does not change wikilink-style names", () => {
+      const cur = "projects/alpha/doc/plan" as FullSlug;
+      expect(transformLink(cur, "current", opts)).toBe("../../../current");
+      expect(transformLink(cur, "index", opts)).toBe("../../../");
+    });
+  });
+
   describe("multi-segment partial path (shortest)", () => {
     const multiSegSlugs = [
       "compendium/species/elf/wood",
