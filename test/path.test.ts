@@ -710,6 +710,46 @@ describe("transformLink", () => {
       expect(transformLink("projects/alpha/index" as FullSlug, "index", shortest)).toBe("../../");
     });
 
+    it("a partial path matching several pages: the one in the linking page's folder", () => {
+      const partial: TransformOptions = {
+        strategy: "shortest",
+        allSlugs: [...vault, "x/a/index", "x/a/note", "y/a/note"] as FullSlug[],
+      };
+      expect(transformLink("y/a/note" as FullSlug, "a/note", partial)).toBe("../../y/a/note");
+      expect(transformLink("x/a/index" as FullSlug, "a/note", partial)).toBe("../../x/a/note");
+      expect(transformLink("x/a/index" as FullSlug, "note", partial)).toBe("../../x/a/note");
+    });
+
+    it("a target starting with / is a path from the root, not matched by name", () => {
+      const cur = "projects/alpha/index" as FullSlug;
+      expect(transformLink(cur, "/current", shortest)).toBe("../../current");
+      expect(transformLink(cur, "/projects/beta/current", shortest)).toBe(
+        "../../projects/beta/current",
+      );
+    });
+
+    it("a relative target that names no page is resolved as the path it leads to", () => {
+      // folder/special: ../beta/current leads to beta/current, a partial path
+      expect(transformLink("folder/special" as FullSlug, "../beta/current.md", shortest)).toBe(
+        "../projects/beta/current",
+      );
+      // from the root, ./sub/deep is the partial path sub/deep
+      expect(transformLink("index" as FullSlug, "./sub/deep.md", shortest)).toBe(
+        "./projects/alpha/sub/deep",
+      );
+      // in the page's folder: the relative link as it is
+      expect(transformLink("folder/special" as FullSlug, "./nothing", shortest)).toBe("./nothing");
+      // the joined path is resolved where it leads: ../../current from projects/alpha is
+      // `current` at the root, where no folder is preferred
+      expect(transformLink("projects/alpha/index" as FullSlug, "../../current", shortest)).toBe(
+        "../../current",
+      );
+      // plugins' links built with pathToRoot are left alone
+      expect(transformLink("projects/alpha/index" as FullSlug, "../../tags/x", shortest)).toBe(
+        "../../tags/x",
+      );
+    });
+
     it("of several pages with the name, none in the linking page's folder: the path from the root, as before", () => {
       // Obsidian picks one by its own file order, which isn't stable across vaults
       expect(transformLink("notes/unique" as FullSlug, "current", shortest)).toBe("../current");
