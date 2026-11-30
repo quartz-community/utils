@@ -360,7 +360,13 @@ export function transformLink(src: FullSlug, target: string, opts: TransformOpti
   // `pathToRoot`) is relative to the page under every strategy: it cannot name a path from the
   // vault root. Reading it as one dropped only its first `.`, and with `pathToRoot` in front
   // the link climbed one folder too many, which leaves a site served under a base path.
-  if (opts.strategy === "relative" || targetSlug.startsWith("../")) {
+  // A target written with `./` is relative to the page too, as in Obsidian: `[[./index]]` in
+  // `folder/special` is `folder/index`, not the home page.
+  if (
+    opts.strategy === "relative" ||
+    targetSlug.startsWith("../") ||
+    _safeDecodeURI(target).startsWith("./")
+  ) {
     return _resolveRelativeFolderNote(src, target) ?? (targetSlug as RelativeURL);
   } else {
     // When src is a folder page (e.g. "Compendium/Spells" backed by index.md),
@@ -408,6 +414,23 @@ export function transformLink(src: FullSlug, target: string, opts: TransformOpti
       if (matchingFileNames.length === 1) {
         const matchedSlug = matchingFileNames[0]!;
         return (resolveRelative(effectiveSrc, matchedSlug) + targetAnchor) as RelativeURL;
+      }
+
+      // Several pages match. Obsidian takes the one at the target's path from the vault root
+      // (the path below), else the one in the linking page's own folder: `[[current]]` in
+      // `projects/alpha/index` is `projects/alpha/current` when other folders have a `current`.
+      if (
+        matchingFileNames.length > 1 &&
+        !matchingFileNames.includes(targetCanonical as FullSlug)
+      ) {
+        const folder = effectiveSrc.split("/").slice(0, -1).join("/");
+        const local = joinSegments(folder, targetCanonical) as FullSlug;
+        const localMatch = matchingFileNames.find(
+          (slug) => slug === local || (isFolderTarget && slug === `${local}/index`),
+        );
+        if (localMatch) {
+          return (resolveRelative(effectiveSrc, localMatch) + targetAnchor) as RelativeURL;
+        }
       }
     }
 

@@ -653,6 +653,72 @@ describe("transformLink", () => {
     });
   });
 
+  // Expected values follow Obsidian 1.15.1 (app.metadataCache.getFirstLinkpathDest), asked in
+  // a vault with these notes, plus a root `current.md` for the cases that say so.
+  describe("resolves like Obsidian", () => {
+    const vault = [
+      "index",
+      "projects/alpha/index",
+      "projects/alpha/current",
+      "projects/alpha/sub/deep",
+      "projects/beta/index",
+      "projects/beta/current",
+      "folder/index",
+      "folder/special",
+      "notes/unique",
+    ] as FullSlug[];
+    const shortest: TransformOptions = { strategy: "shortest", allSlugs: vault };
+    const absolute: TransformOptions = { strategy: "absolute", allSlugs: vault };
+
+    it("a ./ target is in the linking page's folder (#2725)", () => {
+      for (const opts of [shortest, absolute]) {
+        // folder/index, not the home page
+        expect(transformLink("folder/special" as FullSlug, "./index", opts)).toBe("./");
+        expect(transformLink("folder/special" as FullSlug, "./index.md#a", opts)).toBe("./#a");
+        expect(transformLink("projects/alpha/index" as FullSlug, "./current.md", opts)).toBe(
+          "./current",
+        );
+        expect(transformLink("projects/alpha/index" as FullSlug, "./sub/deep", opts)).toBe(
+          "./sub/deep",
+        );
+        // from a folder page served without /index
+        expect(transformLink("projects/alpha" as FullSlug, "./current", opts)).toBe("./current");
+      }
+    });
+
+    it("of several pages with the name, the one in the linking page's folder", () => {
+      const cur = "projects/alpha/index" as FullSlug;
+      const alpha = "../../projects/alpha/current";
+      expect(transformLink(cur, "current", shortest)).toBe(alpha);
+      expect(transformLink(cur, "current.md", shortest)).toBe(alpha);
+      expect(transformLink(cur, "current#a", shortest)).toBe(`${alpha}#a`);
+      expect(transformLink("projects/beta/index" as FullSlug, "current", shortest)).toBe(
+        "../../projects/beta/current",
+      );
+      // a partial path still names its own page
+      expect(transformLink(cur, "beta/current", shortest)).toBe("../../projects/beta/current");
+    });
+
+    it("a page at the target's path from the vault root comes before the linking page's folder", () => {
+      const withRoot: TransformOptions = {
+        strategy: "shortest",
+        allSlugs: [...vault, "current" as FullSlug],
+      };
+      expect(transformLink("projects/alpha/index" as FullSlug, "current", withRoot)).toBe(
+        "../../current",
+      );
+      expect(transformLink("projects/alpha/index" as FullSlug, "index", shortest)).toBe("../../");
+    });
+
+    it("of several pages with the name, none in the linking page's folder: the path from the root, as before", () => {
+      // Obsidian picks one by its own file order, which isn't stable across vaults
+      expect(transformLink("notes/unique" as FullSlug, "current", shortest)).toBe("../current");
+      expect(transformLink("projects/alpha/sub/deep" as FullSlug, "current", shortest)).toBe(
+        "../../../current",
+      );
+    });
+  });
+
   describe("multi-segment partial path (shortest)", () => {
     const multiSegSlugs = [
       "compendium/species/elf/wood",
