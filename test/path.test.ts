@@ -739,10 +739,10 @@ describe("transformLink", () => {
       );
       // in the page's folder: the relative link as it is
       expect(transformLink("folder/special" as FullSlug, "./nothing", shortest)).toBe("./nothing");
-      // the joined path is resolved where it leads: ../../current from projects/alpha is
-      // `current` at the root, where no folder is preferred
+      // the joined path is resolved from where the ../s lead: ../../current from
+      // projects/alpha is `current` from the root, where no folder is preferred: the shortest
       expect(transformLink("projects/alpha/index" as FullSlug, "../../current", shortest)).toBe(
-        "../../current",
+        "../../projects/beta/current",
       );
       // plugins' links built with pathToRoot are left alone
       expect(transformLink("projects/alpha/index" as FullSlug, "../../tags/x", shortest)).toBe(
@@ -750,12 +750,66 @@ describe("transformLink", () => {
       );
     });
 
-    it("of several pages with the name, none in the linking page's folder: the path from the root, as before", () => {
-      // Obsidian picks one by its own file order, which isn't stable across vaults
-      expect(transformLink("notes/unique" as FullSlug, "current", shortest)).toBe("../current");
-      expect(transformLink("projects/alpha/sub/deep" as FullSlug, "current", shortest)).toBe(
-        "../../../current",
+    it("of several pages with the name, none in the linking page's folder: the shortest path", () => {
+      // Obsidian sorts candidates by path length (projects/beta/current is one shorter)
+      expect(transformLink("notes/unique" as FullSlug, "current", shortest)).toBe(
+        "../projects/beta/current",
       );
+      expect(transformLink("projects/alpha/sub/deep" as FullSlug, "current", shortest)).toBe(
+        "../../../projects/beta/current",
+      );
+    });
+  });
+
+  // Obsidian 1.15.1's answers in a vault with these notes (MetadataCache.getLinkpathDest)
+  describe("prefers pages under the linking page's folder, then the shortest path", () => {
+    const vault = [
+      "index",
+      "projects/notes",
+      "projects/alpha/index",
+      "projects/alpha/current",
+      "projects/alpha/sub/deep",
+      "projects/beta/current",
+      "projects/alpha2/current",
+      "projects/longername/x/current",
+      "other/sub/deep",
+      "o/current",
+      "lib/a/note",
+      "lib/b/c/a/note",
+    ] as FullSlug[];
+    const opts: TransformOptions = { strategy: "shortest", allSlugs: vault };
+    const link = (src: string, target: string) => transformLink(src as FullSlug, target, opts);
+
+    it("from the root: the shortest path", () => {
+      expect(link("index", "current")).toBe("./o/current");
+      expect(link("index", "sub/deep")).toBe("./other/sub/deep");
+      expect(link("index", "note")).toBe("./lib/a/note");
+    });
+
+    it("pages in subfolders of the linking page's folder come first", () => {
+      // o/current is shorter, but outside projects/
+      expect(link("projects/notes", "current")).toBe("../projects/beta/current");
+      // other/sub/deep is shorter, but outside projects/alpha (relative mode writes `sub/deep`)
+      expect(link("projects/alpha/index", "sub/deep")).toBe("../../projects/alpha/sub/deep");
+      expect(link("projects/notes", "sub/deep")).toBe("../projects/alpha/sub/deep");
+      expect(link("lib/b/c/a/note", "note")).toBe("../../../../lib/b/c/a/note");
+      expect(link("lib/b/c/a/note", "a/note")).toBe("../../../../lib/b/c/a/note");
+    });
+
+    it("relative targets resolve from the folder their ../s lead to", () => {
+      expect(link("projects/notes", "../current")).toBe("../o/current");
+      // projects/current names no page, and nothing under projects/ ends with it
+      expect(link("projects/alpha/index", "../current")).toBe("../current");
+      expect(link("projects/notes", "./current")).toBe("./current");
+      expect(link("projects/alpha/sub/deep", "../current")).toBe("../current");
+    });
+
+    it("pages of equal length: alphabetical (Obsidian's indexing order, nearly alphabetical)", () => {
+      const ties: TransformOptions = {
+        strategy: "shortest",
+        allSlugs: ["index", "bb/tie", "aa/tie", "cc/tie"] as FullSlug[],
+      };
+      expect(transformLink("index" as FullSlug, "tie", ties)).toBe("./aa/tie");
     });
   });
 

@@ -374,20 +374,18 @@ export function transformLink(src: FullSlug, target: string, opts: TransformOpti
   if (opts.strategy === "relative" || targetSlug.startsWith("../") || decoded.startsWith("./")) {
     const relative = _resolveRelativeFolderNote(src, target) ?? (targetSlug as RelativeURL);
     if (opts.strategy !== "shortest") return relative;
-    // Obsidian resolves a relative target that names no page as the path it leads to:
-    // `../beta/current` in `folder/special` is `beta/current`, a partial path, and from the
-    // root `./current` is `current`, a name.
-    const [joinedPath, anchor] = splitAnchor(_joinRelative(effectiveSrc, targetSlug));
+    // Obsidian resolves a relative target that names no page as the path it leads to, from
+    // the folder the `../`s climbed to: `../beta/current` in `folder/special` is
+    // `beta/current` from the root, a partial path.
+    const { path: joinedPath, folder: base } = _joinRelative(effectiveSrc, targetSlug);
+    const [joinedSlug, anchor] = splitAnchor(joinedPath);
     const isFolderTarget = isFolderPath(targetSlug);
-    const joined = stripSlashes(joinedPath);
+    const joined = stripSlashes(joinedSlug);
     const named = (slug: string) =>
       opts.allSlugs.includes(slug as FullSlug) ||
       opts.allSlugs.includes(joinSegments(slug, "index") as FullSlug);
     if (named(joined)) return relative;
-    // resolved where the path leads, not from the linking page: of several `current`s,
-    // `../../current` in `projects/alpha/index` prefers none (Obsidian: the joined `current`
-    // has the root as its folder)
-    const match = _shortestMatch(joined as FullSlug, joined, isFolderTarget, opts.allSlugs);
+    const match = _shortestMatch(base, joined, isFolderTarget, opts.allSlugs);
     return match ? ((resolveRelative(effectiveSrc, match) + anchor) as RelativeURL) : relative;
   }
 
@@ -399,7 +397,7 @@ export function transformLink(src: FullSlug, target: string, opts: TransformOpti
   // name: `[[/current]]` without a root `current.md` links nowhere.
   if (opts.strategy === "shortest" && !decoded.startsWith("/")) {
     const match = _shortestMatch(
-      effectiveSrc,
+      effectiveSrc.split("/").slice(0, -1).join("/"),
       targetCanonical,
       isFolderPath(targetSlug),
       opts.allSlugs,
@@ -411,15 +409,16 @@ export function transformLink(src: FullSlug, target: string, opts: TransformOpti
 }
 
 /**
- * The page a `shortest` link names, as Obsidian resolves it: the page at that path from the
- * root; else the only page whose path ends with it (a name, or a partial path such as
- * `beta/current`); else, of several, the one in the linking page's folder. `undefined` when
- * the target is a path from the root, names no page, or names several pages none of which is
- * in the linking page's folder (Obsidian picks one by its own file order there).
+ * The page a `shortest` link names, as Obsidian resolves it (MetadataCache.getLinkpathDest):
+ * the page at that path from the root; else the pages whose path ends with it (a name, or a
+ * partial path such as `beta/current`), those under `folder` (the linking page's folder,
+ * subfolders included) first, each group shortest path first. Obsidian keeps pages of equal
+ * length in the order it indexed them, which is nearly alphabetical but varies between
+ * launches; here they are alphabetical. `undefined` when no page matches.
  * @internal
  */
 function _shortestMatch(
-  src: FullSlug,
+  folder: string,
   target: string,
   isFolderTarget: boolean,
   allSlugs: FullSlug[],
@@ -450,33 +449,35 @@ function _shortestMatch(
     });
   }
 
-  if (matches.length === 1) return matches[0];
-  // the page at the target's path from the root: the link from the root is the same
-  if (matches.length === 0 || matches.includes(target as FullSlug)) return undefined;
-  // of several, the one in the linking page's folder: `[[current]]` in `projects/alpha/index`
-  // is `projects/alpha/current` when other folders have a `current` too (a folder note
-  // `x/index` counts as the file in `x`'s parent folder)
-  const folder = src.split("/").slice(0, -1).join("/");
-  return matches.find((slug) => {
-    const parts = slug.split("/");
-    const folderNote = parts.at(-1) === "index" && !target.endsWith("index") ? 1 : 0;
-    return parts.slice(0, -1 - folderNote).join("/") === folder;
-  });
+  if (matches.length <= 1) return matches[0];
+  if (matches.includes(target as FullSlug)) return target as FullSlug;
+  const byLength = (a: string, b: string) => a.length - b.length || (a < b ? -1 : a > b ? 1 : 0);
+  const under = (slug: string) => folder === "" || slug.startsWith(folder + "/");
+  return [
+    ...matches.filter(under).sort(byLength),
+    ...matches.filter((slug) => !under(slug)).sort(byLength),
+  ][0];
 }
 
 /**
  * The slug a relative link (`./x`, `../x`) leads to from `src`, with its anchor, never above
- * the root (as a browser resolves `../` there).
+ * the root (as a browser resolves `../` there), and the folder its leading `../`s climb to.
  * @internal
  */
-function _joinRelative(src: FullSlug, link: string): string {
+function _joinRelative(src: FullSlug, link: string): { path: string; folder: string } {
   const [path, anchor] = splitAnchor(link);
   const segments = src.split("/").slice(0, -1);
-  for (const segment of path.split("/")) {
-    if (segment === "..") segments.pop();
-    else if (segment !== "." && segment !== "") segments.push(segment);
+  const parts = path.split("/").filter((part) => part !== "." && part !== "");
+  while (parts[0] === "..") {
+    parts.shift();
+    segments.pop();
   }
-  return segments.join("/") + anchor;
+  const folder = segments.join("/");
+  for (const part of parts) {
+    if (part === "..") segments.pop();
+    else segments.push(part);
+  }
+  return { path: segments.join("/") + anchor, folder };
 }
 
 /**
