@@ -353,15 +353,56 @@ export function transformInternalLink(link: string): RelativeURL {
   return res;
 }
 
+interface SlugIndex {
+  /** The array as it was indexed: plugins add slugs to `allSlugs` in place while parsing. */
+  snapshot: readonly FullSlug[];
+  all: Set<FullSlug>;
+  /** The slugs by their last segment (`a/b/name` under `name`). */
+  byName: Map<string, FullSlug[]>;
+  /** The folder notes (`…/name/index`) by their folder's name. */
+  folderNotes: Map<string, FullSlug[]>;
+}
+
+const slugIndexes = new WeakMap<readonly FullSlug[], SlugIndex>();
+
+const sameSlugs = (a: readonly FullSlug[], b: readonly FullSlug[]) =>
+  a.length === b.length && a.every((slug, i) => slug === b[i]);
+
+/**
+ * Lookups over `allSlugs`, built once per array (and again when its contents change), so a link
+ * no longer scans and splits every slug of the site.
+ * @internal
+ */
+function slugIndex(allSlugs: readonly FullSlug[]): SlugIndex {
+  const cached = slugIndexes.get(allSlugs);
+  if (cached && sameSlugs(cached.snapshot, allSlugs)) return cached;
+  const byName = new Map<string, FullSlug[]>();
+  const folderNotes = new Map<string, FullSlug[]>();
+  const add = (map: Map<string, FullSlug[]>, key: string, slug: FullSlug) => {
+    const list = map.get(key);
+    if (list) list.push(slug);
+    else map.set(key, [slug]);
+  };
+  for (const slug of allSlugs) {
+    const parts = slug.split("/");
+    add(byName, parts.at(-1)!, slug);
+    if (parts.at(-1) === "index" && parts.length > 1) add(folderNotes, parts.at(-2)!, slug);
+  }
+  const index = { snapshot: [...allSlugs], all: new Set(allSlugs), byName, folderNotes };
+  slugIndexes.set(allSlugs, index);
+  return index;
+}
+
 export function transformLink(src: FullSlug, target: string, opts: TransformOptions): RelativeURL {
   const targetSlug = transformInternalLink(target);
   const decoded = _safeDecodeURI(target);
+  const slugs = slugIndex(opts.allSlugs);
 
   // When src is a folder page (e.g. "Compendium/Spells" backed by index.md),
   // the browser serves it at "/Compendium/Spells/" with a trailing slash.
   // pathToRoot needs the "/index" suffix to compute the correct depth.
   const effectiveSrc =
-    !endsWith(src, "index") && opts.allSlugs.includes(`${src}/index` as FullSlug)
+    !endsWith(src, "index") && slugs.all.has(`${src}/index` as FullSlug)
       ? (`${src}/index` as FullSlug)
       : src;
 
@@ -382,10 +423,9 @@ export function transformLink(src: FullSlug, target: string, opts: TransformOpti
     const isFolderTarget = isFolderPath(targetSlug);
     const joined = stripSlashes(joinedSlug);
     const named = (slug: string) =>
-      opts.allSlugs.includes(slug as FullSlug) ||
-      opts.allSlugs.includes(joinSegments(slug, "index") as FullSlug);
+      slugs.all.has(slug as FullSlug) || slugs.all.has(joinSegments(slug, "index") as FullSlug);
     if (named(joined)) return relative;
-    const match = _shortestMatch(base, joined, isFolderTarget, opts.allSlugs);
+    const match = _shortestMatch(base, joined, isFolderTarget, slugs);
     return match ? ((resolveRelative(effectiveSrc, match) + anchor) as RelativeURL) : relative;
   }
 
@@ -400,7 +440,7 @@ export function transformLink(src: FullSlug, target: string, opts: TransformOpti
       effectiveSrc.split("/").slice(0, -1).join("/"),
       targetCanonical,
       isFolderPath(targetSlug),
-      opts.allSlugs,
+      slugs,
     );
     if (match) return (resolveRelative(effectiveSrc, match) + targetAnchor) as RelativeURL;
   }
@@ -421,10 +461,18 @@ function _shortestMatch(
   folder: string,
   target: string,
   isFolderTarget: boolean,
-  allSlugs: FullSlug[],
+  { byName, folderNotes }: SlugIndex,
 ): FullSlug | undefined {
   const isMultiSegment = target.includes("/");
-  let matches = allSlugs.filter((slug) => {
+  // Only slugs whose last segment can match are tested (the tests below are unchanged): the
+  // target's last segment, and for a folder target also the folder notes (`…/index`).
+  const name = target.slice(target.lastIndexOf("/") + 1);
+  const candidates = !isMultiSegment
+    ? (byName.get(target) ?? [])
+    : isFolderTarget && name !== "index"
+      ? [...(byName.get(name) ?? []), ...(byName.get("index") ?? [])]
+      : (byName.get(name) ?? []);
+  let matches = candidates.filter((slug) => {
     if (isMultiSegment) {
       // Multi-segment partial path: match by suffix
       if (slug === target || slug.endsWith("/" + target)) {
@@ -443,7 +491,7 @@ function _shortestMatch(
   // Folder note Foo/Foo.md slugs to Foo/index, so its last segment never matches [[Foo]]
   // Retry by folder name, only when no real file claims it
   if (matches.length === 0 && !isMultiSegment) {
-    matches = allSlugs.filter((slug) => {
+    matches = (folderNotes.get(target) ?? []).filter((slug) => {
       const parts = slug.split("/");
       return parts.at(-1) === "index" && parts.at(-2) === target;
     });

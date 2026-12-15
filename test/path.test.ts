@@ -1133,3 +1133,23 @@ describe("slug options: stripDiacritics", () => {
     expect(slug("Ŀŀ ƚƀɨʉ ẞþ.md")).toBe("ll-lbiu-ssth");
   });
 });
+
+describe("transformLink with a changing allSlugs", () => {
+  // Plugins add slugs to ctx.allSlugs in place while parsing (aliases, permalinks), between links.
+  it("finds a slug pushed after an earlier link", () => {
+    const allSlugs = ["a/one", "b/two"] as FullSlug[];
+    const opts = { strategy: "shortest" as const, allSlugs };
+    // no page named three yet: from the root
+    expect(transformLink("a/one" as FullSlug, "three", opts)).toBe("../three");
+    allSlugs.push("c/three" as FullSlug);
+    expect(transformLink("a/one" as FullSlug, "three", opts)).toBe("../c/three");
+  });
+
+  it("sees a slug replaced in place, the length unchanged", () => {
+    const allSlugs = ["a/one", "c/three"] as FullSlug[];
+    const opts = { strategy: "shortest" as const, allSlugs };
+    expect(transformLink("a/one" as FullSlug, "three", opts)).toBe("../c/three");
+    allSlugs.splice(0, allSlugs.length, "a/one" as FullSlug, "d/three" as FullSlug);
+    expect(transformLink("a/one" as FullSlug, "three", opts)).toBe("../d/three");
+  });
+});
